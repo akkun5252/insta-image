@@ -136,17 +136,18 @@ def detect_first(lines, month, day):
     by_elim = rest.pop() if len(rest) == 1 else None
     date_ok = any(f"{month:02d}/{day:02d}" in t.replace(" ", "") for y, x, t in lines)
 
+    # バナー・本文・消去法のうち 2 つ以上が読めて、食い違いがなければ OK
+    sources = {"バナー": first, "本文": lead, "消去法": by_elim}
+    found = {k: v for k, v in sources.items() if v}
     problems = []
-    if not first:
-        problems.append("バナーから1位を読めない")
-    if first and lead and lead != first:
-        problems.append(f"本文では {lead}")
-    first = first or lead
-    if by_elim and first and by_elim != first:
-        problems.append(f"消去法では {by_elim}")
+    if len(set(found.values())) > 1:
+        problems.append("読み取りが食い違い（" + "、".join(f"{k}:{v}" for k, v in found.items()) + "）")
+    elif len(found) < 2:
+        problems.append("確認できた読み取りが1つ以下（" + "、".join(f"{k}:{v}" for k, v in found.items()) + "）")
     if not date_ok:
         problems.append("画像内の日付がファイル名と一致しない")
-    return first or by_elim, by_elim is not None, problems
+    sign = first or lead or by_elim
+    return sign, len(found) == 3, problems
 
 
 # ---------- 3. 9:16 変換 ----------
