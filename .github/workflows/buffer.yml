@@ -1,6 +1,6 @@
 # incoming/YYYYMM.zip を GitHub の Web 画面からアップロードすると自動で動く。
 #   - 1位の星座を OCR で読み取り（macOS の Vision）
-#   - 画像を 9:16（1080x1920）に変換して main 直下へ
+#   - ストーリーズ用に画像を 9:16（1080x1920）に変換して main 直下へ、フィード用の元画像は feed/ へ
 #   - buffer/YYYYMM_Buffer_feed.csv と buffer/YYYYMM_Buffer_story.csv を作成
 #   - 失敗したら buffer/YYYYMM_error.txt に理由を書く
 #   - 最後に incoming/YYYYMM.zip を削除（作り直すときは同じ zip をもう一度アップロード）
@@ -41,8 +41,9 @@ jobs:
             rm -f "buffer/${M}_error.txt"
             if [ -n "$M" ] && python tools/make_buffer.py "$M" "$z" --no-upload --out "$out" > "$RUNNER_TEMP/log_$M.txt" 2>&1; then
               cp "$out/${M}_images/"*.jpg .
+              mkdir -p feed && cp "$out/${M}_feed/"*.jpg feed/
               cp "$out/${M}_Buffer_feed.csv" "$out/${M}_Buffer_story.csv" buffer/
-              git add -- "${M:4:2}."*.jpg "buffer/${M}_Buffer_feed.csv" "buffer/${M}_Buffer_story.csv"
+              git add -- "${M:4:2}."*.jpg "feed/${M:4:2}."*.jpg "buffer/${M}_Buffer_feed.csv" "buffer/${M}_Buffer_story.csv"
               echo "✓ $M"
             else
               failed=1

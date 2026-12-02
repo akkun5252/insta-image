@@ -5,12 +5,15 @@
   1. 月の画像 zip（例: ~/Downloads/202612.zip）を展開
   2. 各画像を macOS Vision で OCR し「今日のラッキー星座（1位）」を読み取る
      （2〜12位に載っていない星座と一致するかで二重チェック）
-  3. 画像を 9:16（1080x1920、上下白余白）に変換
+  3. ストーリーズ用に画像を 9:16（1080x1920、上下白余白）に変換
      （~/Documents/insta_convert/convert_stories.py と同じ処理）
-  4. 変換後の画像を GitHub (akkun5252/insta-image) の main 直下にアップロード
+  4. GitHub (akkun5252/insta-image) にアップロード
+       main 直下  … ストーリーズ用の 9:16 画像
+       feed/      … フィード用の元画像（変換しない）
   5. Buffer 用 CSV を 2 つ出力
-       YYYYMM_Buffer_feed.csv   … 定型文＋1位の星座、毎日 6:00
-       YYYYMM_Buffer_story.csv  … 本文なし、毎日 10:00
+       YYYYMM_Buffer_feed.csv   … 定型文＋1位の星座、元画像、毎日 06:00
+       YYYYMM_Buffer_story.csv  … 本文なし、9:16 画像、毎日 10:00
+     ※ストーリーズは取り込み後に Buffer で各投稿を「Story」に切り替える（CSV では指定できない）
 
 使い方:
   python3 make_buffer.py 202612                 # ~/Downloads/202612.zip を使う
@@ -29,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import shutil
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 REPO = "akkun5252/insta-image"
 BRANCH = "main"
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/"
+FEED_DIR = "feed/"   # フィード用の元画像（ストーリーズ用の 9:16 画像はリポジトリ直下）
 FEED_TIME = "06:00"
 STORY_TIME = "10:00"
 TARGET_W, TARGET_H = 1080, 1920   # 9:16
@@ -172,11 +177,11 @@ def git_blob_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def upload(images: dict):
-    code, out, err = gh_api(f"repos/{REPO}/contents?ref={BRANCH}")
-    if code != 0:
+def upload(images: dict, prefix: str = ""):
+    code, out, err = gh_api(f"repos/{REPO}/contents/{prefix.rstrip('/')}?ref={BRANCH}")
+    if code != 0 and not prefix:
         die(f"GitHub リポジトリ一覧の取得に失敗: {err.strip()}")
-    remote = {f["name"]: f["sha"] for f in json.loads(out)}
+    remote = {f["name"]: f["sha"] for f in json.loads(out)} if code == 0 else {}
     for name, path in images.items():
         data = path.read_bytes()
         if remote.get(name) == git_blob_sha(data):
@@ -186,11 +191,11 @@ def upload(images: dict):
                 "content": base64.b64encode(data).decode()}
         if name in remote:
             body["sha"] = remote[name]
-        code, _, err = gh_api("-X", "PUT", f"repos/{REPO}/contents/{name}",
+        code, _, err = gh_api("-X", "PUT", f"repos/{REPO}/contents/{prefix}{name}",
                               "--input", "-", input_data=json.dumps(body))
         if code != 0:
-            die(f"{name} のアップロードに失敗: {err.strip()}")
-        print(f"  {name}: {'更新' if name in remote else 'アップロード'}")
+            die(f"{prefix}{name} のアップロードに失敗: {err.strip()}")
+        print(f"  {prefix}{name}: {'更新' if name in remote else 'アップロード'}")
 
 
 def check_public(url):
@@ -255,12 +260,20 @@ def main():
             convert_story(path, conv_dir / name)
             converted[name] = conv_dir / name
         print(f"  {conv_dir}")
+        # フィードは元画像のまま（11月までの手動運用と同じ。9:16 はフィードの縦横比 4:5 を超えるため）
+        feed_dir = Path(a.out).expanduser() / f"{a.yyyymm}_feed"
+        feed_dir.mkdir(parents=True, exist_ok=True)
+        originals = {}
+        for name, path in images.items():
+            shutil.copyfile(path, feed_dir / name)
+            originals[name] = feed_dir / name
 
         if a.no_upload:
             print("[4/5] GitHub アップロード: スキップ（--no-upload）")
         else:
             print(f"[4/5] GitHub ({REPO}) へアップロード")
             upload(converted)
+            upload(originals, FEED_DIR)
 
     print("[5/5] CSV 出力")
     out = Path(a.out).expanduser()
@@ -268,9 +281,8 @@ def main():
     feed, story = [], []
     for name, sign in firsts.items():
         date = f"{year}-{month:02d}-{name[3:5]}"
-        url = RAW_BASE + name
-        feed.append([FEED_TEMPLATE.format(sign=sign), url, "", f"{date} {FEED_TIME}"])
-        story.append(["", url, "", f"{date} {STORY_TIME}"])
+        feed.append([FEED_TEMPLATE.format(sign=sign), RAW_BASE + FEED_DIR + name, "", f"{date} {FEED_TIME}"])
+        story.append(["", RAW_BASE + name, "", f"{date} {STORY_TIME}"])
     feed_path = out / f"{a.yyyymm}_Buffer_feed.csv"
     story_path = out / f"{a.yyyymm}_Buffer_story.csv"
     write_csv(feed_path, feed)
