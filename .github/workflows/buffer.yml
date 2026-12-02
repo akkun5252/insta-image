@@ -1,0 +1,65 @@
+# GAS から呼ばれる。incoming-YYYYMM ブランチの YYYYMM.zip を処理し、
+#   - 9:16 変換した画像を main 直下へ
+#   - Buffer CSV 2 つと status.txt（ok / error+ログ）を incoming-YYYYMM ブランチへ
+name: Buffer CSV
+on:
+  workflow_dispatch:
+    inputs:
+      yyyymm:
+        description: 対象月（例 202612）
+        required: true
+      dry_run:
+        description: true なら main へ画像を push しない（テスト用）
+        default: "false"
+permissions:
+  contents: write
+concurrency: buffer-csv
+jobs:
+  build:
+    runs-on: macos-latest   # OCR に macOS の Vision を使う
+    timeout-minutes: 30
+    env:
+      M: ${{ inputs.yyyymm }}
+      BR: incoming-${{ inputs.yyyymm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: zip 取得
+        run: |
+          [[ "$M" =~ ^[0-9]{6}$ ]] || { echo "対象月が不正: $M"; exit 1; }
+          git fetch --depth 1 origin "$BR"
+          git show "origin/$BR:$M.zip" > "$RUNNER_TEMP/$M.zip"
+      - name: OCR・変換・CSV 生成
+        run: |
+          set -o pipefail
+          python tools/make_buffer.py "$M" "$RUNNER_TEMP/$M.zip" --no-upload --out "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/log.txt"
+      - name: 画像を main へ
+        if: inputs.dry_run != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$RUNNER_TEMP/out/${M}_images/"*.jpg .
+          git add -- "${M:4:2}."*.jpg
+          git diff --cached --quiet || git commit -q -m "Add images for $M"
+          git push origin HEAD:main
+      - name: 結果をブランチへ
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth 1 origin "$BR"
+          git checkout -q -f -B result "origin/$BR"
+          if [ "${{ job.status }}" = "success" ]; then
+            cp "$RUNNER_TEMP/out/${M}_Buffer_feed.csv" "$RUNNER_TEMP/out/${M}_Buffer_story.csv" .
+            echo ok > status.txt
+          else
+            { echo error; cat "$RUNNER_TEMP/log.txt" 2>/dev/null; } > status.txt
+          fi
+          git add -A -- status.txt "${M}_Buffer_"*.csv 2>/dev/null || git add status.txt
+          git commit -q -m "Result for $M"
+          git push origin result:"$BR"
